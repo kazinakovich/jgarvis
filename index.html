@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#100e21">
@@ -108,13 +109,17 @@ footer svg{color:var(--mint);width:16px}
  dialog{padding:17px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+
+#notice{position:sticky;top:0;z-index:3;margin:0 auto 12px;width:min(1120px,92%);font-weight:700;color:var(--mint);background:var(--card);padding:12px 16px;border:1px solid var(--edge);border-radius:16px;font-size:14px}
+.identity{display:flex;align-items:center;gap:15px;margin-bottom:22px}.identity div{min-width:0}
+.avatar{display:grid;place-items:center;flex:none;width:53px;height:53px;border-radius:18px;font-size:26px;font-weight:700;background:linear-gradient(145deg,#ffc481,#ff76bb);color:#22112b}
 </style></head>
 <body>
 <header>
 <div class="brand"><svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="logo" x2=".25" y2="1"><stop stop-color="#ffda81"/><stop offset=".57" stop-color="#ff62a5"/><stop offset="1" stop-color="#ad77ff"/></linearGradient></defs><path fill="url(#logo)" d="M4 7H40L36 25C32 43 6 44 3 27H14Q20 35 25 24L27 16H3ZM1 19H22L20 23H0Z"/></svg>JGARVIS</div>
 <nav aria-label="Разделы"></nav><button id="theme"></button>
 </header>
-<main></main>
+<div id="notice" role="status" hidden></div><main></main>
 <footer><small id="status"></small></footer>
 <dialog aria-labelledby="title"><form><div class="row"><h2 id="title"></h2><button class="icon" type="button" aria-label="Закрыть" onclick="dlg.close()">✕</button></div><div id="fields"></div><button class="primary">Сохранить</button></form></dialog>
 <script>
@@ -133,10 +138,127 @@ const paths={
 const icon=name=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 const glyphs=['home','jobs','chats','texts','user']
 const $=s=>document.querySelector(s),dlg=$('dialog'),tabs=['Обзор','Задачи','Чаты','Шаблоны','Профиль']
+const tg=window.Telegram?.WebApp
+// Telegram provides these values for display only. They grant no permissions.
+const user=tg?.initDataUnsafe?.user
+const cloud=Boolean(user && tg.initData && tg.CloudStorage && tg.isVersionAtLeast?.('6.9'))
+const localKey='jgarvisDemo1'
 let page=0,filter=0,data={dark:true,rooms:[],texts:[],jobs:[]},memory=false
-try{data=JSON.parse(localStorage.jgarvisDemo1||'null')||data}catch{memory=true}
+const headKey='jg2_current'
+let version='',busy=false,failed=false,conflict=false,ready=false
+const notice=()=>$('#notice')
+function banner(text,action='',title=''){
+ const el=notice()
+ el.hidden=!text
+ el.innerHTML=esc(text)+(action?' <button class="secondary" onclick="'+action+'">'+title+'</button>':'')
+}
+function lock(value){
+ busy=value
+ $('main').inert=value
+ $('nav').inert=value
+ $('#theme').disabled=value
+}
+function call(method,...args){
+ return new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error('timeout')),12000)
+  try{
+   tg.CloudStorage[method](...args,(error,result)=>{
+    clearTimeout(timer)
+    if(error||result===false) reject(Error('storage'))
+    else resolve(result)
+   })
+  }catch(error){clearTimeout(timer);reject(error)}
+ })
+}
+function keys(meta){
+ if(!meta)return []
+ const m=/^([a-f0-9]{24})-([1-9][0-9]?)$/.exec(meta)
+ if(!m)throw Error('key')
+ return Array.from({length:Number(m[2])},(_,i)=>'jg2_'+m[1]+'_'+i)
+}
+function decode(raw){
+ const v=JSON.parse(raw)
+ if(!v||typeof v.dark!=='boolean'||!Array.isArray(v.rooms)||!Array.isArray(v.jobs)||!Array.isArray(v.texts)
+ ||!v.rooms.every(r=>typeof r==='string')
+ ||!v.jobs.every(j=>typeof j?.room==='string'&&typeof j?.date==='string'&&typeof j?.text==='string')
+ ||!v.texts.every(t=>typeof t?.name==='string'&&typeof t?.text==='string'))throw Error('data')
+ return v
+}
+async function boot(){
+ lock(true)
+ tg?.ready?.()
+ tg?.expand?.()
+ if(cloud){
+  banner('Загружаем черновики из Telegram…')
+  try{
+   version=await call('getItem',headKey)||''
+   const parts=keys(version)
+   if(parts.length){
+    const values=await call('getItems',parts)
+    if(!parts.every(k=>typeof values[k]==='string'&&values[k]))throw Error('missing')
+    data=decode(parts.map(k=>values[k]).join(''))
+   }
+  }catch{
+   banner('Не удалось загрузить данные Telegram. Проверь соединение.','location.reload()','Повторить')
+   return
+  }
+ }else if(!user && !tg?.initData && !location.hash.includes('tgWebApp')){
+  try{const raw=localStorage.getItem(localKey);if(raw)data=decode(raw)}catch{memory=true}
+ }else memory=true
+ ready=true
+ banner(memory?'Облако недоступно. Изменения исчезнут при закрытии. Обнови Telegram и открой приложение снова.':'')
+ lock(false);render(0)
+}
+function profile(){
+ const name=user?[user.first_name,user.last_name].filter(Boolean).join(' ')||'Пользователь':'Гостевой режим'
+ const initial=Array.from(name)[0]?.toUpperCase()||'J'
+ const who=user?((user.username?'@'+esc(user.username)+' · ':'')+'ID '+esc(user.id)):'Открой Jgarvis в Telegram для синхронизации.'
+ const info=cloud?'Черновики, тестовые чаты, шаблоны и тема сохраняются в Telegram. Дождись сохранения перед закрытием. На другом устройстве открой приложение заново.':memory?'Временный режим. Данные исчезнут после закрытия.':'Данные хранятся в этом браузере отдельно от профиля Telegram.'
+ return `<section><div class="identity"><span class="avatar">${esc(initial)}</span><div><h2>${esc(name)}</h2><small>${who}</small></div></div>
+ <div class="line"><b>Хранилище</b><small>${cloud?'Telegram CloudStorage':memory?'Память':'Браузер'}</small></div>
+ <p>${info}</p><div class="line"><b>Черновики задач</b><span>${data.jobs.length}</span></div>
+ <p>Используй тестовые сообщения. Доступ к личным чатам и отправка от твоего имени отключены.</p>
+ <button class="danger" onclick="clearAll()">Удалить мои тестовые данные</button></section>`
+}
+async function save(){
+ if(!ready||busy||conflict)return
+ render(page)
+ if(!cloud){
+  if(!memory)try{localStorage.setItem(localKey,JSON.stringify(data))}
+  catch{memory=true;banner('Нет места в браузере. Изменения останутся только до закрытия.');render(page)}
+  return
+ }
+ lock(true);failed=false
+ banner('Сохраняем в Telegram…')
+ let temp=[],publishing=false
+ try{
+  const raw=JSON.stringify(data)
+  const parts=raw.match(/[\s\S]{1,1000}/gu)
+  if(parts.length>99)throw Error('limit')
+  const old=keys(version)
+  const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('')
+  const next=id+'-'+parts.length
+  temp=keys(next)
+  for(let i=0;i<parts.length;i++)await call('setItem',temp[i],parts[i])
+  if((await call('getItem',headKey)||'')!==version)throw Error('changed')
+  publishing=true
+  await call('setItem',headKey,next)
+  version=next
+  if(old.length)call('removeItems',old).catch(()=>{})
+  banner('Сохранено в Telegram')
+  setTimeout(()=>{if(!busy&&!failed)banner('')},1800)
+ }catch(err){
+  failed=true
+  if(!publishing&&temp.length)call('removeItems',temp).catch(()=>{})
+  if(err.message==='changed'){
+   conflict=true
+   banner('В облаке другая версия. Скопируй свой текст перед загрузкой, местные изменения будут потеряны.','location.reload()','Загрузить из облака')
+  }else if(err.message==='limit'){
+   banner('Лимит черновиков исчерпан. Сократи текст или удали лишние записи, чтобы сохранить изменения.')
+  }else banner('Сохранение не подтверждено. Оставь окно открытым.','save()','Повторить')
+ }finally{if(!conflict)lock(false)}
+}
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-function save(){try{localStorage.jgarvisDemo1=JSON.stringify(data)}catch{memory=true}render(page)}
 $('#theme').onclick=()=>{data.dark=!data.dark;save()}
 function openPage(n){filter=0;render(n);window.scrollTo(0,0)}
 function day(offset){
@@ -181,14 +303,14 @@ function render(n){
   const cards=[1,2,3].map(i=>`<button onclick="openPage(${i})"><span class="symbol">${icon(glyphs[i])}</span><span><small>${tabs[i]}</small><b>${arr(i).length}</b></span>${icon('arrow')}</button>`).join('')
   $('main').innerHTML=hero()+'<div class="grid">'+cards+'</div>'+list(1)
  }else if(n===4){
-  $('main').innerHTML='<section><h2>Локальный профиль</h2><p>Telegram-аккаунт не подключён. Используй тестовые сообщения. Их видит каждый, кто пользуется этим профилем браузера.</p><button class="danger" onclick="clearAll()">Удалить тестовые данные</button></section>'
+  $('main').innerHTML=profile()
  }else $('main').innerHTML=list(n)
- $('#status').textContent='Демо · Отправка отключена · '+(memory?'До закрытия страницы':'Данные в этом браузере')
+ $('#status').textContent='Демо · Отправка отключена · '+(cloud?'Telegram CloudStorage':memory?'До закрытия страницы':'Данные в этом браузере')
 }
 function removeItem(k,i){
  if(confirm('Удалить запись? Копии в задачах сохранятся.')){arr(k).splice(i,1);save()}
 }
-function clearAll(){if(confirm('Удалить все задачи, чаты и шаблоны?')){data.jobs=[];data.rooms=[];data.texts=[];save()}}
+function clearAll(){if(confirm(cloud?'Удалить все задачи, чаты и шаблоны из твоего облака Telegram?':'Удалить все задачи, чаты и шаблоны?')){data.jobs=[];data.rooms=[];data.texts=[];save()}}
 function edit(k,i=-1){
 let a=arr(k),x=a[i]||{},f=$('form')
 $('#title').textContent=['','Задача','Тестовый чат','Шаблон'][k]
@@ -202,8 +324,7 @@ let v=k===1?{room:room.trim(),date,text:msg}:k===2?label.trim():{name:label.trim
 if(i<0)a.unshift(v);else a[i]=v
 if(k===1)filter=0;dlg.close();save()}
 dlg.showModal()}
-render(0)
-if(location.protocol==='https:'){const s=document.createElement('script');s.src='https://telegram.org/js/telegram-web-app.js';s.onload=()=>{Telegram.WebApp.ready();Telegram.WebApp.expand()};document.head.append(s)}
+boot()
 </script>
 <!--Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope)
 

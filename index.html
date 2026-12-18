@@ -113,6 +113,16 @@ footer svg{color:var(--mint);width:16px}
 #notice{position:sticky;top:0;z-index:3;margin:0 auto 12px;width:min(1120px,92%);font-weight:700;color:var(--mint);background:var(--card);padding:12px 16px;border:1px solid var(--edge);border-radius:16px;font-size:14px}
 .identity{display:flex;align-items:center;gap:15px;margin-bottom:22px}.identity div{min-width:0}
 .avatar{display:grid;place-items:center;flex:none;width:53px;height:53px;border-radius:18px;font-size:26px;font-weight:700;background:linear-gradient(145deg,#ffc481,#ff76bb);color:#22112b}
+
+.pills{display:flex;overflow:auto;gap:6px;margin:18px 0;flex-wrap:wrap}
+.pills button,.tools button{font-size:13px;padding:8px 11px;border-color:var(--edge)}
+.pills .on{background:var(--pink);color:var(--bg)}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.pick{display:flex;align-items:center;gap:10px;margin:5px 0;padding:10px;background:var(--input);border-radius:12px;overflow-wrap:anywhere}
+.pick input{width:20px;height:20px;margin:0;accent-color:#cc3485;flex:none}
+.choices{max-height:175px;overflow:auto}.avatar{overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover}
+.job{align-items:flex-start}.job .copy{min-width:0}.job .actions{flex:none}
+@media(max-width:560px){.job{display:block}.job .actions{margin-top:8px}}
 </style></head>
 <body>
 <header>
@@ -209,14 +219,34 @@ async function boot(){
  banner(memory?'Облако недоступно. Изменения исчезнут при закрытии. Обнови Telegram и открой приложение снова.':'')
  lock(false);render(0)
 }
+const states=['Черновики','Активные','На паузе','Завершённые']
+let stage=-1
+function statusOf(x){return [1,2,3].includes(x.stage)?x.stage:0}
+function moveJob(i,n){data.jobs[i].stage=n;stage=n;save()}
+async function copyText(text,el){
+ try{await navigator.clipboard.writeText(text);el.textContent='Скопировано'}catch{prompt('Скопируй вручную',text)}
+}
+function choose(n){stage=n;render(1)}
+function jobTools(x,i){
+ const n=statusOf(x)
+ return `<div class="tools"><button onclick="copyText(data.jobs[${i}].text,this)">Копировать текст</button>
+ <button onclick="moveJob(${i},${n===1?2:1})">${['В активные','На паузу','Возобновить','В активные'][n]}</button>
+ ${n===3?'':'<button onclick="moveJob('+i+',3)">Завершить</button>'}</div>`
+}
+async function ownerLink(){
+ await tg.openTelegramLink('https://t.me/jgarvismanagbot?start=admin')
+ tg.close()
+}
 function profile(){
  const name=user?[user.first_name,user.last_name].filter(Boolean).join(' ')||'Пользователь':'Гостевой режим'
  const initial=Array.from(name)[0]?.toUpperCase()||'J'
  const who=user?((user.username?'@'+esc(user.username)+' · ':'')+'ID '+esc(user.id)):'Открой Jgarvis в Telegram для синхронизации.'
  const info=cloud?'Черновики, тестовые чаты, шаблоны и тема сохраняются в Telegram. Дождись сохранения перед закрытием. На другом устройстве открой приложение заново.':memory?'Временный режим. Данные исчезнут после закрытия.':'Данные хранятся в этом браузере отдельно от профиля Telegram.'
- return `<section><div class="identity"><span class="avatar">${esc(initial)}</span><div><h2>${esc(name)}</h2><small>${who}</small></div></div>
+ return `<section><h2 style="margin-bottom:20px">Мой аккаунт</h2><div class="identity"><span class="avatar">${/^https:\/\//.test(user?.photo_url||'')?'<img alt="" referrerpolicy="no-referrer" src="'+esc(user.photo_url)+'" onerror="this.remove()">':''}${esc(initial)}</span><div><h2>${esc(name)}</h2><small>${who}</small></div></div>
+ ${user?'<button class="secondary" onclick="copyText(String(user.id),this)">Скопировать ID</button>':''}
+ ${user?.id===1188333967?'<p><button class="primary" onclick="ownerLink()">Панель владельца</button></p><small>В чате нажми «Старт» или отправь /admin.</small>':''}
  <div class="line"><b>Хранилище</b><small>${cloud?'Telegram CloudStorage':memory?'Память':'Браузер'}</small></div>
- <p>${info}</p><div class="line"><b>Черновики задач</b><span>${data.jobs.length}</span></div>
+ <p>${info}</p><div class="line"><b>Всего задач</b><span>${data.jobs.length}</span></div>
  <p>Используй тестовые сообщения. Доступ к личным чатам и отправка от твоего имени отключены.</p>
  <button class="danger" onclick="clearAll()">Удалить мои тестовые данные</button></section>`
 }
@@ -260,7 +290,7 @@ async function save(){
 }
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 $('#theme').onclick=()=>{data.dark=!data.dark;save()}
-function openPage(n){filter=0;render(n);window.scrollTo(0,0)}
+function openPage(n){filter=0;stage=-1;render(n);window.scrollTo(0,0)}
 function day(offset){
  const d=new Date()
  d.setDate(d.getDate()+offset)
@@ -274,9 +304,13 @@ const plane=`<svg viewBox="0 0 104 68" aria-hidden="true"><path d="M3 58Q34 70 3
 function arr(k){return [null,data.jobs,data.rooms,data.texts][k]}
 function list(k){
  const all=arr(k)
- const rows=all.map((x,i)=>({x,i})).filter(({x})=>k!==1||!filter||x.date.slice(0,10)===day(filter-1))
+ let rows=all.map((x,i)=>({x,i})).filter(({x})=>k!==1||!filter||x.date.slice(0,10)===day(filter-1))
  const controls=page===0?'<div class="filters">'+['Все','Сегодня','Завтра'].map((s,i)=>`<button class="${filter===i?'on':''}" aria-pressed="${filter===i}" onclick="filter=${i};render(0)">${s}</button>`).join('')+'</div>':`<button class="secondary" onclick="edit(${k})">${icon('add')}Добавить</button>`
  let content='<section><div class="row"><h2>'+['','Мои задачи','Тестовые чаты','Шаблоны'][k]+'</h2>'+controls+'</div>'
+ if(k===1&&page===1){
+  content+='<div class="pills">'+['Все',...states].map((label,j)=>`<button class="${stage===j-1?'on':''}" onclick="choose(${j-1})">${label} · ${j===0?all.length:all.filter(x=>statusOf(x)===j-1).length}</button>`).join('')+'</div><p>Статусы меняются вручную. Отправка отключена.</p>'
+  if(stage!==-1)rows=rows.filter(({x})=>statusOf(x)===stage)
+ }
  if(!rows.length){
   let title=['',filter?'На этот день задач нет':'Пока нет задач','Список чатов пуст','Пока нет шаблонов'][k]
   let note=['','Создай задачу, выбери чат и укажи время публикации.','Добавь название группы для проверки.','Сохрани готовый текст для новых задач.'][k]
@@ -284,8 +318,8 @@ function list(k){
  }
  content+=rows.slice(0,page===0?3:rows.length).map(({x,i})=>{
   let when=''
-  if(k===1)when='<small>Черновик · '+esc(new Date(x.date).toLocaleString('ru-RU',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}))+'</small>'
-  return `<div class="line"><div class="copy"><b>${esc(k===1?x.room:k===2?x:x.name)}</b><p>${esc(x.text||'')}</p>${when}</div><div class="actions"><button class="icon" title="Изменить" aria-label="Изменить" onclick="edit(${k},${i})">${icon('edit')}</button><button class="icon danger" title="Удалить" aria-label="Удалить" onclick="removeItem(${k},${i})">${icon('del')}</button></div></div>`
+  if(k===1)when='<small>'+['Черновик','Активная','На паузе','Завершена'][statusOf(x)]+' · '+esc(new Date(x.date).toLocaleString('ru-RU',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}))+'</small>'
+  return `<div class="line job"><div class="copy"><b>${esc(k===1?x.room:k===2?x:x.name)}</b><p>${esc(x.text||'')}</p>${when}${k===1?jobTools(x,i):''}</div><div class="actions"><button class="icon" title="Изменить" aria-label="Изменить" onclick="edit(${k},${i})">${icon('edit')}</button><button class="icon danger" title="Удалить" aria-label="Удалить" onclick="removeItem(${k},${i})">${icon('del')}</button></div></div>`
  }).join('')
  if(page===0&&rows.length>3)content+='<button class="secondary" onclick="openPage(1)">Все задачи</button>'
  return content+'</section>'
@@ -304,14 +338,75 @@ function render(n){
   $('main').innerHTML=hero()+'<div class="grid">'+cards+'</div>'+list(1)
  }else if(n===4){
   $('main').innerHTML=profile()
- }else $('main').innerHTML=list(n)
- $('#status').textContent='Демо · Отправка отключена · '+(cloud?'Telegram CloudStorage':memory?'До закрытия страницы':'Данные в этом браузере')
+ }else $('main').innerHTML=(n===2?folderList():'')+list(n)
+ $('#status').textContent='Jgarvis 3.1 · Ручной режим · '+(cloud?'Telegram CloudStorage':memory?'До закрытия страницы':'Данные в этом браузере')
 }
 function removeItem(k,i){
  if(confirm('Удалить запись? Копии в задачах сохранятся.')){arr(k).splice(i,1);save()}
 }
-function clearAll(){if(confirm(cloud?'Удалить все задачи, чаты и шаблоны из твоего облака Telegram?':'Удалить все задачи, чаты и шаблоны?')){data.jobs=[];data.rooms=[];data.texts=[];save()}}
+function clearAll(){if(confirm(cloud?'Удалить все задачи, чаты и шаблоны из твоего облака Telegram?':'Удалить все задачи, чаты и шаблоны?')){data.folders=[];data.jobs=[];data.rooms=[];data.texts=[];save()}}
+function recipients(x){
+ return Array.isArray(x.targets)?x.targets.filter(t=>typeof t==='string'):x.room?[x.room]:[]
+}
+function folders(){
+ return Array.isArray(data.folders)?data.folders.filter(f=>typeof f?.name==='string'&&Array.isArray(f.rooms)&&f.rooms.every(x=>typeof x==='string')):[]
+}
+function dropFolder(j){
+ if(!confirm('Удалить папку? Чаты и задачи сохранятся.'))return
+ data.folders=folders().filter((_,i)=>i!==j);save()
+}
+function folderList(){
+ return '<section style="margin-bottom:14px"><h2>Мои папки</h2><p>Чтобы создать папку, выбери чаты в новой задаче и укажи название папки. Состав папки сохраняется отдельно от списка чатов.</p>'+folders().map((f,j)=>`<div class="line"><details class="copy"><summary>${esc(f.name)} · ${f.rooms.length}</summary><p>${esc(f.rooms.join(', '))}</p></details><button class="danger" onclick="dropFolder(${j})">Удалить</button></div>`).join('')+'</section>'
+}
+function task(i){
+ const x=data.jobs[i]||{}, marked=recipients(x),rooms=[...new Set([...data.rooms,...marked,...folders().flatMap(f=>f.rooms)])]
+ $('#title').textContent=i<0?'Новая задача':'Изменить задачу'
+ $('#fields').innerHTML=`<p>Профиль · ${esc(user?.first_name||'Гость')}</p>
+ <h3 id="count">Чаты</h3>
+ <div class="pills">${folders().map((f,j)=>`<button type="button" data-group="${j}">＋ ${esc(f.name)} · ${f.rooms.length}</button>`).join('')}<button type="button" id="resetRooms">Снять выбор</button></div>
+ <input id="searchRooms" type="search" placeholder="Поиск чата" aria-label="Поиск чата"><div class="choices">${rooms.map((r,j)=>`<label class="pick"><input type="checkbox" name="chosen" value="${j}" ${marked.includes(r)?'checked':''}>${esc(r)}</label>`).join('')}</div>
+ <label>Добавить названия чатов<textarea name="extra" rows="2" maxlength="900" placeholder="Каждый чат с новой строки"></textarea></label>
+ <label>Сохранить выбор в новую папку<input name="folder" maxlength="45" placeholder="Необязательно"></label>
+ ${data.texts.length?'<label>Поиск шаблона<input type="search" id="query" placeholder="Название или текст"></label><label>Шаблон<select id="preset"><option value="">Свой текст</option>'+data.texts.map((t,j)=>'<option value="'+j+'">'+esc(t.name)+'</option>').join('')+'</select></label>':''}
+ <label>Сообщение<textarea rows="4" required maxlength="3000" name="msg">${esc(x.text||'')}</textarea></label>
+ <label>Местное время<input type="datetime-local" required name="date" value="${esc(x.date||'')}"></label>
+ <p>План для ручной публикации. Сообщение автоматически не отправится.</p>`
+ const boxes=Array.from(dlg.querySelectorAll('[name=chosen]'))
+ const extra=$('[name=extra]')
+ function selection(){return [...new Set([...boxes.filter(b=>b.checked).map(b=>rooms[b.value]),...extra.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)])]}
+ function count(){$('#count').textContent='Выбрано чатов · '+selection().length}
+ boxes.forEach(b=>b.onchange=count)
+ extra.oninput=count
+ count()
+ $('#searchRooms').oninput=e=>boxes.forEach(b=>b.parentElement.style.display=rooms[b.value].toLowerCase().includes(e.target.value.toLowerCase().trim())?'':'none')
+ dlg.querySelectorAll('[data-group]').forEach(button=>button.onclick=()=>{
+ const set=new Set(folders()[button.dataset.group].rooms)
+ boxes.forEach(b=>{if(set.has(rooms[b.value]))b.checked=true});count()
+ })
+ $('#resetRooms').onclick=()=>{boxes.forEach(b=>b.checked=false);count()}
+ if($('#query'))$('#query').oninput=e=>{
+ const q=e.target.value.toLowerCase().trim()
+ $('#preset').innerHTML='<option value="">Выбери шаблон</option>'+data.texts.map((t,j)=>(t.name+' '+t.text).toLowerCase().includes(q)?'<option value="'+j+'">'+esc(t.name)+'</option>':'').join('')
+ }
+ if($('#preset'))$('#preset').onchange=e=>{if(e.target.value!=='')$('textarea[name=msg]').value=data.texts[e.target.value].text}
+ $('form').onsubmit=e=>{
+  e.preventDefault()
+  const fd=new FormData(e.target)
+  const targets=[...new Set([...fd.getAll('chosen').map(j=>rooms[j]),...fd.get('extra').split(/\r?\n/).map(r=>r.trim()).filter(Boolean)])]
+  if(!targets.length||targets.some(t=>t.length>80))return alert('Выбери чат или добавь название до 80 символов.')
+  if(!fd.get('msg').trim())return alert('Введи сообщение.')
+  const folder=fd.get('folder').trim()
+  if(folder&&folders().some(f=>f.name.toLowerCase()===folder.toLowerCase()))return alert('Укажи другое название папки.')
+  if(folder)data.folders=[...folders(),{name:folder,rooms:targets}]
+  data.rooms=[...new Set([...data.rooms,...targets])]
+  const v={room:targets.join(', '),targets,text:fd.get('msg'),date:fd.get('date'),stage:statusOf(x)}
+  if(i<0)data.jobs.unshift(v);else data.jobs[i]=v
+  stage=-1;filter=0;dlg.close();save()
+ }
+ dlg.showModal()
+}
 function edit(k,i=-1){
+if(k===1)return task(i)
 let a=arr(k),x=a[i]||{},f=$('form')
 $('#title').textContent=['','Задача','Тестовый чат','Шаблон'][k]
 $('#fields').innerHTML=(k===1?`<label>Название тестового чата<input name=room list=rooms required maxlength=80 value="${esc(x.room||'')}" placeholder="Например, Книжный клуб"></label><datalist id=rooms>${data.rooms.map(r=>'<option value="'+esc(r)+'">').join('')}</datalist><label>Дата и местное время<input type=datetime-local required name=date value="${esc(x.date||'')}"></label>`+(data.texts.length?'<label>Вставить шаблон<select><option value="">Выбрать</option>'+data.texts.map((t,j)=>'<option value="'+j+'">'+esc(t.name)+'</option>').join('')+'</select></label>':''):`<label>Название<input name=label required maxlength=80 value="${esc(k===2?a[i]||'':x.name||'')}"></label>`)+(k===2?'':`<label>Текст<textarea rows=4 maxlength=3000 name=msg required>${esc(x.text||'')}</textarea></label>`)+(k===1?'<p>Задача сохранится как черновик. В указанное время сообщение не отправится.</p>':'')
@@ -324,7 +419,26 @@ let v=k===1?{room:room.trim(),date,text:msg}:k===2?label.trim():{name:label.trim
 if(i<0)a.unshift(v);else a[i]=v
 if(k===1)filter=0;dlg.close();save()}
 dlg.showModal()}
-boot()
+function startPanel(){
+ const app=window.Telegram?.WebApp
+ app?.ready();app?.expand()
+ $('nav').style.display='none'
+ $('#theme').style.display='none'
+ $('main').innerHTML=`<section><h2>Панель владельца</h2><p>Тестовая база на компьютере. Отчёт и подтверждение придут в личный чат с ботом.</p>
+ <button class="secondary" id="report">Сроки и история операций</button></section>
+ <section style="margin-top:16px"><h2>Выдать дни</h2>
+ <label>Тестовый аккаунт<select id="acct"><option value="1">Личный · №1</option><option value="2">Рабочий · №2</option></select></label>
+ <label>От 1 до 365 дней<input id="days" type="number" min="1" max="365" value="7" required></label>
+ <button id="ask" class="primary">Запросить продление</button></section>`
+ const submit=q=>{
+ if(!app||app.platform==='unknown')return alert('Открой панель кнопкой под сообщением /admin.')
+ app.sendData(JSON.stringify(q))
+ }
+ $('#report').onclick=()=>submit({op:'report'})
+ $('#ask').onclick=()=>{if($('#days').reportValidity())submit({op:'grant',account:Number($('#acct').value),days:Number($('#days').value)})}
+}
+if(new URLSearchParams(location.search).get('panel')==='1')startPanel()
+else boot()
 </script>
 <!--Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope)
 
